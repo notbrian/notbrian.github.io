@@ -141,7 +141,14 @@ function spawnFromEdge() {
   agents.push(p);
 }
 
+// right-click (or a two-finger tap on touch screens) switches trails on and off
+function toggleBackground() {
+  backgroundOpacity = backgroundOpacity === 0 ? 255 : 0;
+}
+
 function mousePressed(e) {
+  // the second finger of a two-finger tap shouldn't also add a triangle
+  if (e && e.touches && e.touches.length > 1) return;
   // left click on empty space adds an agent; clicks on links, buttons and cards stay theirs
   if (mouseButton === "left") {
     const t = e && e.target;
@@ -149,14 +156,32 @@ function mousePressed(e) {
     if (agents.length < 150) spawnFromEdge();
     return;
   }
-  if (mouseButton === "right") {
-    if (backgroundOpacity === 0) {
-      backgroundOpacity = 255;
-    } else {
-      backgroundOpacity = 0;
-    }
-  }
+  if (mouseButton === "right") toggleBackground();
 }
+
+// Two-finger tap = right-click. Only a quick tap with both fingers held still counts,
+// so pinch-zoom and two-finger scrolling don't flip the background.
+let twoTap = null;
+document.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 2) {
+    twoTap = { t: Date.now(), pts: [...e.touches].map((p) => [p.clientX, p.clientY]) };
+  } else if (e.touches.length > 2) {
+    twoTap = null;
+  }
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!twoTap) return;
+  for (const p of e.touches) {
+    const moved = twoTap.pts.every(([x, y]) => Math.hypot(p.clientX - x, p.clientY - y) > 12);
+    if (moved) { twoTap = null; return; }
+  }
+}, { passive: true });
+document.addEventListener("touchend", (e) => {
+  if (twoTap && e.touches.length === 0) {
+    if (Date.now() - twoTap.t < 350) toggleBackground();
+    twoTap = null;
+  }
+}, { passive: true });
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
