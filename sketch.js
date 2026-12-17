@@ -5,10 +5,87 @@ let maxrange = 0;
 
 let backgroundOpacity = 0;
 let canvas;
+
+// Easter egg: whenever an agent passes over the middle of the page, its colour
+// drifts from the rainbow toward a certain crying basketball legend. The pull
+// starts at zero and creeps up to full over a few minutes, so he fades in
+// slowly and people go "wait, what is that in the background?"
+// #rick or #badapple in the address: show that one, fast (for testing)
+const EGG_HASH = ["#rick", "#badapple"].indexOf(location.hash);
+const RAMP_MS = EGG_HASH >= 0 ? 10 * 1000 : 2 * 60 * 1000;
+const IMAGE_MIX = 1; // where the ramp ends: 1 = the picture's own colours
+let rampStart = 0;
+
+function imageMix() {
+  const t = constrain((millis() - rampStart) / RAMP_MS, 0, 1);
+  return IMAGE_MIX * t * t; // eases in, so it stays invisible for the first minute or so
+}
+let face = null; // { rgb, w, h } once sadjordan.png has loaded
+
+function startPainting() {
+  // a different picture on each visit
+  const eggs = ["images/egg-rick.webp", "images/egg-badapple.webp"];
+  loadImage(EGG_HASH >= 0 ? eggs[EGG_HASH] : random(eggs), (img) => {
+    img.resize(480, 0);
+    img.loadPixels();
+    // a blurred copy of the outline, so the picture feathers into the rainbow at its edge
+    const w = img.width, h = img.height, R = 10;
+    let soft = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) soft[i] = img.pixels[i * 4 + 3] / 255;
+    soft = boxBlur(boxBlur(soft, w, h, R), w, h, R);
+    face = { px: img.pixels, soft, w, h };
+    rampStart = millis();
+  });
+}
+
+// cheap blur: average over a (2R+1) square, done as two passes
+function boxBlur(src, w, h, R) {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let acc = 0;
+    for (let x = -R; x <= R; x++) acc += src[y * w + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) {
+      tmp[y * w + x] = acc / (2 * R + 1);
+      acc += src[y * w + Math.min(w - 1, x + R + 1)] - src[y * w + Math.max(0, x - R)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let y = -R; y <= R; y++) acc += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = acc / (2 * R + 1);
+      acc += tmp[Math.min(h - 1, y + R + 1) * w + x] - tmp[Math.max(0, y - R) * w + x];
+    }
+  }
+  return out;
+}
+
+// where the face sits on the canvas: centred, about 60% of the short side tall
+function faceBox() {
+  const h = min(width, height) * 0.6;
+  const w = (h * face.w) / face.h;
+  return { x: (width - w) / 2, y: (height - h) / 2, w, h };
+}
+
+// the picture's colour under (x, y), or null outside it
+function faceColourAt(x, y) {
+  if (!face) return null;
+  const b = faceBox();
+  const u = floor(((x - b.x) / b.w) * face.w);
+  const v = floor(((y - b.y) / b.h) * face.h);
+  if (u < 0 || v < 0 || u >= face.w || v >= face.h) return null;
+  const i = v * face.w + u;
+  const edge = face.soft[i] * face.soft[i]; // 0 outside, 1 well inside, soft in between
+  if (edge < 0.02) return null;
+  const k = i * 4;
+  return [face.px[k], face.px[k + 1], face.px[k + 2], edge];
+}
+
 function setup() {
   canvas = createCanvas(windowWidth, windowHeight);
+  canvas.parent(document.body); // p5 puts it inside <main> otherwise
   canvas.position(0, 0, "fixed");
-  canvas.style("z-index", -1);
+  canvas.style("z-index", 0);
   for (let i = 0; i < 20; i++) {
     agents.push(new Person(width / 2, height / 2));
   }
@@ -24,6 +101,12 @@ function setup() {
   }
 
   setInterval(switchItUp, 5000);
+  setTimeout(startPainting, 2000); // the picture loads quietly after the page does
+
+  // calmer for people who ask their OS for less motion
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    frameRate(12);
+  }
 }
 
 function draw() {
@@ -35,7 +118,26 @@ function draw() {
   }
 }
 
+// a new agent swoops in from a random edge of the screen
+function spawnFromEdge() {
+  const side = floor(random(4));
+  const x = side === 0 ? -20 : side === 1 ? width + 20 : random(width);
+  const y = side === 2 ? -20 : side === 3 ? height + 20 : random(height);
+  const p = new Person(x, y);
+  p.velocity = p5.Vector.sub(createVector(mouseX, mouseY), p.position).setMag(10);
+  p.strokeCol = floor(random(360));
+  p.entering = 60; // frames before it starts wrapping around the edges
+  agents.push(p);
+}
+
 function mousePressed(e) {
+  // left click on empty space adds an agent; clicks on links, buttons and cards stay theirs
+  if (mouseButton === "left") {
+    const t = e && e.target;
+    if (t && t.closest && t.closest("a, button, summary, .card, .archive-list li")) return;
+    if (agents.length < 150) spawnFromEdge();
+    return;
+  }
   if (mouseButton === "right") {
     if (backgroundOpacity === 0) {
       backgroundOpacity = 255;
@@ -95,21 +197,37 @@ class Person {
   render() {
     // Draw a triangle rotated in the direction of velocity
     let theta = this.velocity.heading() + radians(90);
-    fill(color(`hsl(${this.strokeCol},100%, 68%)`));
-    stroke(color(`hsl(${this.strokeCol},100%, 68%)`));
-    strokeWeight(sin(millis() / 5000) * 5 + 5);
+    let col = color(`hsl(${this.strokeCol},100%, 68%)`);
+    const pic = faceColourAt(this.position.x, this.position.y);
+    // over the picture the triangles shrink as the mix ramps up, like a finer brush,
+    // so the face comes out sharper instead of in big blocks
+    let size = 1;
+    if (pic) {
+      const m = imageMix();
+      col = lerpColor(col, color(pic[0], pic[1], pic[2]), m * pic[3]);
+      size = 1 - 0.75 * m * pic[3];
+    }
+    let r = this.r * size;
+    let weight = (sin(millis() / 5000) * 5 + 5) * size;
+    fill(col);
+    stroke(col);
+    strokeWeight(weight);
     push();
     translate(this.position.x, this.position.y);
     rotate(theta);
     beginShape();
-    vertex(0, -this.r * 2);
-    vertex(-this.r, this.r * 2);
-    vertex(this.r, this.r * 2);
+    vertex(0, -r * 2);
+    vertex(-r, r * 2);
+    vertex(r, r * 2);
     endShape(CLOSE);
     pop();
   }
 
   borders() {
+    if (this.entering > 0) {
+      this.entering--;
+      return;
+    }
     if (this.position.x < -this.r) this.position.x = width + this.r;
     if (this.position.y < -this.r) this.position.y = height + this.r;
     if (this.position.x > width + this.r) this.position.x = -this.r;
