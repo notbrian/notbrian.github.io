@@ -10,22 +10,33 @@ let canvas;
 // drifts from the rainbow toward a certain crying basketball legend. The pull
 // starts at zero and creeps up to full over a few minutes, so he fades in
 // slowly and people go "wait, what is that in the background?"
-// #rick or #badapple in the address: show that one, fast (for testing)
-const EGG_HASH = ["#rick", "#badapple"].indexOf(location.hash);
-const RAMP_MS = EGG_HASH >= 0 ? 10 * 1000 : 2 * 60 * 1000;
+// #rick or #badapple in the address: show that one, fast (for testing).
+// Changing the hash doesn't reload the page, so we also listen for hashchange
+// and swap the picture on the spot.
+const EGG_HASHES = ["#rick", "#badapple"];
+const EGGS = ["images/egg-rick.webp", "images/egg-badapple.webp"];
 const IMAGE_MIX = 1; // where the ramp ends: 1 = the picture's own colours
+let rampMs = 2 * 60 * 1000;
 let rampStart = 0;
+let loadId = 0; // so a slow, older image load can't replace a newer one
 
 function imageMix() {
-  const t = constrain((millis() - rampStart) / RAMP_MS, 0, 1);
+  const t = constrain((millis() - rampStart) / rampMs, 0, 1);
   return IMAGE_MIX * t * t; // eases in, so it stays invisible for the first minute or so
 }
 let face = null; // { rgb, w, h } once sadjordan.png has loaded
 
+window.addEventListener("hashchange", () => {
+  if (EGG_HASHES.includes(location.hash)) startPainting();
+});
+
 function startPainting() {
-  // a different picture on each visit
-  const eggs = ["images/egg-rick.webp", "images/egg-badapple.webp"];
-  loadImage(EGG_HASH >= 0 ? eggs[EGG_HASH] : random(eggs), (img) => {
+  // the hashed picture if there is one, otherwise a different picture on each visit
+  const egg = EGG_HASHES.indexOf(location.hash);
+  rampMs = egg >= 0 ? 10 * 1000 : 2 * 60 * 1000;
+  const id = ++loadId;
+  loadImage(egg >= 0 ? EGGS[egg] : random(EGGS), (img) => {
+    if (id !== loadId) return;
     img.resize(480, 0);
     img.loadPixels();
     // a blurred copy of the outline, so the picture feathers into the rainbow at its edge
