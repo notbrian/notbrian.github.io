@@ -55,14 +55,22 @@ html {
   scroll-behavior: smooth;
 }
 
-html,
-body {
+html {
   overflow-x: hidden;
+}
+
+/* clip, not hidden: hidden would make <body> its own scroll box and stop the
+   sticky canvas from sticking */
+body {
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
   color: var(--text);
+  /* keeps #container's bottom margin inside <body>, so the sticky canvas
+     (see sketch.js) still reaches the bottom of the page */
+  display: flow-root;
 }
 
 /* the sketch sits behind everything, whatever page it's embedded in */

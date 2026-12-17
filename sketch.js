@@ -94,9 +94,14 @@ function faceColourAt(x, y) {
 
 function setup() {
   canvas = createCanvas(windowWidth, windowHeight);
-  canvas.parent(document.body); // p5 puts it inside <main> otherwise
-  canvas.position(0, 0, "fixed");
+  // First thing in <body> and sticky rather than fixed: it still stays put while
+  // scrolling, but during iOS Safari's pull-to-refresh bounce it slides down with
+  // the glass card instead of staying behind. (p5 puts it inside <main> otherwise.)
+  document.body.prepend(canvas.elt);
+  canvas.style("position", "sticky");
+  canvas.style("top", "0");
   canvas.style("z-index", 0);
+  pullUpUnderCanvas();
   for (let i = 0; i < 20; i++) {
     agents.push(new Person(width / 2, height / 2));
   }
@@ -185,6 +190,13 @@ document.addEventListener("touchend", (e) => {
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
+  pullUpUnderCanvas();
+}
+
+// a negative bottom margin as tall as the canvas, so the page sits on top of it
+// instead of starting below it
+function pullUpUnderCanvas() {
+  canvas.style("margin-bottom", `-${height}px`);
 }
 
 class Person {
