@@ -146,13 +146,13 @@ function spawnFromEdge() {
   agents.push(p);
 }
 
-// right-click (or a two-finger tap on touch screens) switches trails on and off
+// right-click (or a two-finger hold on touch screens) switches trails on and off
 function toggleBackground() {
   backgroundOpacity = backgroundOpacity === 0 ? 255 : 0;
 }
 
 function mousePressed(e) {
-  // the second finger of a two-finger tap shouldn't also add a triangle
+  // the second finger of a two-finger hold shouldn't also add a triangle
   if (e && e.touches && e.touches.length > 1) return;
   // left click on empty space adds an agent; clicks on links, buttons and cards stay theirs
   if (mouseButton === "left") {
@@ -164,29 +164,31 @@ function mousePressed(e) {
   if (mouseButton === "right") toggleBackground();
 }
 
-// Two-finger tap = right-click. Only a quick tap with both fingers held still counts,
-// so pinch-zoom and two-finger scrolling don't flip the background.
-let twoTap = null;
+// Holding two fingers down for a quarter second = right-click. It fires while the fingers
+// are still down; lifting early, a third finger, or moving (pinch, two-finger scroll) cancels.
+const HOLD_MS = 250;
+let twoHold = null; // { timer, pts } while a two-finger hold is in progress
+function cancelTwoHold() {
+  if (twoHold) clearTimeout(twoHold.timer);
+  twoHold = null;
+}
 document.addEventListener("touchstart", (e) => {
-  if (e.touches.length === 2) {
-    twoTap = { t: Date.now(), pts: [...e.touches].map((p) => [p.clientX, p.clientY]) };
-  } else if (e.touches.length > 2) {
-    twoTap = null;
-  }
+  cancelTwoHold();
+  if (e.touches.length !== 2) return;
+  twoHold = {
+    pts: [...e.touches].map((p) => [p.clientX, p.clientY]),
+    timer: setTimeout(() => { toggleBackground(); twoHold = null; }, HOLD_MS),
+  };
 }, { passive: true });
 document.addEventListener("touchmove", (e) => {
-  if (!twoTap) return;
+  if (!twoHold) return;
   for (const p of e.touches) {
-    const moved = twoTap.pts.every(([x, y]) => Math.hypot(p.clientX - x, p.clientY - y) > 12);
-    if (moved) { twoTap = null; return; }
+    const moved = twoHold.pts.every(([x, y]) => Math.hypot(p.clientX - x, p.clientY - y) > 12);
+    if (moved) return cancelTwoHold();
   }
 }, { passive: true });
-document.addEventListener("touchend", (e) => {
-  if (twoTap && e.touches.length === 0) {
-    if (Date.now() - twoTap.t < 350) toggleBackground();
-    twoTap = null;
-  }
-}, { passive: true });
+document.addEventListener("touchend", cancelTwoHold, { passive: true });
+document.addEventListener("touchcancel", cancelTwoHold, { passive: true });
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
