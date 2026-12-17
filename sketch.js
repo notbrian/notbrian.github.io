@@ -13,12 +13,17 @@ let canvas;
 // #rick or #badapple in the address: show that one, fast (for testing).
 // Changing the hash doesn't reload the page, so we also listen for hashchange
 // and swap the picture on the spot.
+// Two minutes after a picture is fully painted, it moves on to the next one, so
+// whoever found one gets to see the other too.
 const EGG_HASHES = ["#rick", "#badapple"];
 const EGGS = ["images/egg-rick.webp", "images/egg-badapple.webp"];
 const IMAGE_MIX = 1; // where the ramp ends: 1 = the picture's own colours
+const CYCLE_AFTER_MS = 2 * 60 * 1000; // how long a finished picture stays before the next
 let rampMs = 2 * 60 * 1000;
 let rampStart = 0;
 let loadId = 0; // so a slow, older image load can't replace a newer one
+let eggIndex = -1; // which of EGGS is showing
+let cycleTimer = null;
 
 function imageMix() {
   const t = constrain((millis() - rampStart) / rampMs, 0, 1);
@@ -34,9 +39,18 @@ function startPainting() {
   // the hashed picture if there is one, otherwise a different picture on each visit
   const egg = EGG_HASHES.indexOf(location.hash);
   rampMs = egg >= 0 ? 10 * 1000 : 2 * 60 * 1000;
+  paintEgg(egg >= 0 ? egg : floor(random(EGGS.length)));
+}
+
+// load picture i and start fading it in; the new picture's ramp starts from zero,
+// so the old one gets painted over by the rainbow as the new one comes through
+function paintEgg(i) {
+  clearTimeout(cycleTimer);
+  eggIndex = i;
   const id = ++loadId;
-  loadImage(egg >= 0 ? EGGS[egg] : random(EGGS), (img) => {
+  loadImage(EGGS[i], (img) => {
     if (id !== loadId) return;
+    cycleTimer = setTimeout(() => paintEgg((eggIndex + 1) % EGGS.length), rampMs + CYCLE_AFTER_MS);
     img.resize(480, 0);
     img.loadPixels();
     // a blurred copy of the outline, so the picture feathers into the rainbow at its edge
