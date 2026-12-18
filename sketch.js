@@ -29,7 +29,11 @@ function imageMix() {
   const t = constrain((millis() - rampStart) / rampMs, 0, 1);
   return IMAGE_MIX * t * t; // eases in, so it stays invisible for the first minute or so
 }
-let face = null; // { rgb, w, h } once sadjordan.png has loaded
+let face = null; // { px, soft, w, h } once a picture has loaded
+// the picture being swapped out, and how strong it was at that moment; it fades out
+// as the new one fades in, so the colours blend from one picture straight into the other
+let prevFace = null;
+let prevMix = 0;
 
 window.addEventListener("hashchange", () => {
   if (EGG_HASHES.includes(location.hash)) startPainting();
@@ -42,8 +46,7 @@ function startPainting() {
   paintEgg(egg >= 0 ? egg : floor(random(EGGS.length)));
 }
 
-// load picture i and start fading it in; the new picture's ramp starts from zero,
-// so the old one gets painted over by the rainbow as the new one comes through
+// load picture i and fade it in over the one showing now (if any)
 function paintEgg(i) {
   clearTimeout(cycleTimer);
   eggIndex = i;
@@ -58,6 +61,10 @@ function paintEgg(i) {
     let soft = new Float32Array(w * h);
     for (let i = 0; i < w * h; i++) soft[i] = img.pixels[i * 4 + 3] / 255;
     soft = boxBlur(boxBlur(soft, w, h, R), w, h, R);
+    if (face) {
+      prevMix = prevFace ? max(imageMix(), prevMix * (1 - imageMix())) : imageMix();
+      prevFace = face;
+    }
     face = { px: img.pixels, soft, w, h };
     rampStart = millis();
   });
@@ -85,25 +92,42 @@ function boxBlur(src, w, h, R) {
   return out;
 }
 
-// where the face sits on the canvas: centred, about 60% of the short side tall
-function faceBox() {
+// where a picture sits on the canvas: centred, about 60% of the short side tall
+function faceBox(f) {
   const h = min(width, height) * 0.6;
-  const w = (h * face.w) / face.h;
+  const w = (h * f.w) / f.h;
   return { x: (width - w) / 2, y: (height - h) / 2, w, h };
 }
 
-// the picture's colour under (x, y), or null outside it
-function faceColourAt(x, y) {
-  if (!face) return null;
-  const b = faceBox();
-  const u = floor(((x - b.x) / b.w) * face.w);
-  const v = floor(((y - b.y) / b.h) * face.h);
-  if (u < 0 || v < 0 || u >= face.w || v >= face.h) return null;
-  const i = v * face.w + u;
-  const edge = face.soft[i] * face.soft[i]; // 0 outside, 1 well inside, soft in between
+// picture f's colour under (x, y), or null outside it
+function faceColourAt(f, x, y) {
+  if (!f) return null;
+  const b = faceBox(f);
+  const u = floor(((x - b.x) / b.w) * f.w);
+  const v = floor(((y - b.y) / b.h) * f.h);
+  if (u < 0 || v < 0 || u >= f.w || v >= f.h) return null;
+  const i = v * f.w + u;
+  const edge = f.soft[i] * f.soft[i]; // 0 outside, 1 well inside, soft in between
   if (edge < 0.02) return null;
   const k = i * 4;
-  return [face.px[k], face.px[k + 1], face.px[k + 2], edge];
+  return [f.px[k], f.px[k + 1], f.px[k + 2], edge];
+}
+
+// What the pictures want at (x, y): [r, g, b, strength], strength 0..1, or null.
+// During a swap the old picture's weight falls as the new one's rises, and their colours
+// are averaged by weight, so where both cover a spot it goes straight from one picture's
+// colour to the other's without passing back through the rainbow.
+function pictureAt(x, y) {
+  const m = imageMix();
+  if (prevFace && m >= IMAGE_MIX) prevFace = null; // swap finished
+  const now = faceColourAt(face, x, y);
+  const old = prevFace && faceColourAt(prevFace, x, y);
+  const a = old ? old[3] * prevMix * (1 - m / IMAGE_MIX) : 0;
+  const b = now ? now[3] * m : 0;
+  const s = a + b;
+  if (s <= 0) return null;
+  const mixC = (j) => ((old ? old[j] * a : 0) + (now ? now[j] * b : 0)) / s;
+  return [mixC(0), mixC(1), mixC(2), min(1, s)];
 }
 
 function setup() {
@@ -262,20 +286,32 @@ class Person {
     // Draw a triangle rotated in the direction of velocity
     let theta = this.velocity.heading() + radians(90);
     let col = color(`hsl(${this.strokeCol},100%, 68%)`);
-    const pic = faceColourAt(this.position.x, this.position.y);
+    const pic = pictureAt(this.position.x, this.position.y);
     // over the picture the triangles shrink as the mix ramps up, like a finer brush,
     // so the face comes out sharper instead of in big blocks
     let size = 1;
     if (pic) {
-      const m = imageMix();
-      col = lerpColor(col, color(pic[0], pic[1], pic[2]), m * pic[3]);
-      size = 1 - 0.75 * m * pic[3];
+      col = lerpColor(col, color(pic[0], pic[1], pic[2]), pic[3]);
+      size = 1 - 0.75 * pic[3];
     }
     let r = this.r * size;
     let weight = (sin(millis() / 5000) * 5 + 5) * size;
     fill(col);
     stroke(col);
     strokeWeight(weight);
+    // the two back corners of the triangle, in canvas coordinates
+    const c = cos(theta), s = sin(theta);
+    const bx = this.position.x - 2 * r * s, by = this.position.y + 2 * r * c;
+    const corners = [bx - r * c, by - r * s, bx + r * c, by + r * s];
+    // With trails on, the canvas is never cleared and the triangle moves up to 15px a
+    // frame, so its stamps leave a sawtooth edge. A strip from last frame's back corners
+    // to this frame's fills the gaps, so the trail comes out as one smooth ribbon.
+    // (Skipped after wrapping around an edge, when the jump is screen-sized.)
+    const prev = this.corners;
+    if (backgroundOpacity === 0 && prev && dist(prev[0], prev[1], corners[0], corners[1]) < 120) {
+      quad(prev[0], prev[1], corners[0], corners[1], corners[2], corners[3], prev[2], prev[3]);
+    }
+    this.corners = corners;
     push();
     translate(this.position.x, this.position.y);
     rotate(theta);
